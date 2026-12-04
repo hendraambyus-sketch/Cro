@@ -1,41 +1,19 @@
-# Chess PDF OCR — starter v0.1
+# Chess PDF OCR v0.2
 
-Aplikasi awal untuk menguji OCR pada PDF catur hasil pindai.
-
-## Fitur saat ini
 - Unggah dan tampilkan PDF.
-- OCR halaman terpilih atau seluruh halaman.
-- OCR bahasa Inggris menggunakan Tesseract.js.
-- Hasil dapat diunduh sebagai TXT.
-- Pemrosesan OCR dilakukan di browser.
+- OCR satu halaman atau seluruh PDF dengan Tesseract.js (bahasa Inggris).
+- Ekspor hasil teks ke TXT.
+- Ekspor PDF Searchable: mempertahankan halaman asli dan menambahkan lapisan teks OCR transparan pada halaman yang telah diproses.
 
-## Jalankan di komputer
-Membutuhkan Node.js 20 atau lebih baru.
-
+## Jalankan lokal
+Node.js 20+:
 ```bash
 npm install
 npm run dev
 ```
 
-Buka alamat lokal yang ditampilkan Vite.
+## Perbarui proyek yang sudah ada di GitHub
+Ekstrak ZIP ini. Salin/unggah file penggantinya ke repositori dengan struktur folder yang sama. Pastikan `package.json` ikut diperbarui karena versi ini menambahkan dependensi `pdf-lib`. Setelah commit dan push, Vercel akan menjalankan deployment baru.
 
-## Deploy ke Vercel
-1. Unggah seluruh isi folder proyek ke repositori GitHub (struktur folder harus dipertahankan).
-2. Di Vercel pilih **Add New → Project**, lalu impor repositori.
-3. Framework: Vite. Build command: `npm run build`. Output directory: `dist`.
-4. Deploy.
-
-## Batasan versi awal
-- OCR baru memakai bahasa Inggris.
-- Notasi catur belum memiliki koreksi khusus; hasil `O-O`, `Nf3`, `Bxc6`, dan sejenisnya perlu diuji.
-- Ekspor saat ini berupa TXT, belum PDF searchable yang mempertahankan halaman asli.
-- Tesseract dan data bahasa diunduh saat pertama kali dipakai; offline penuh belum disiapkan.
-- OCR seluruh buku 300 halaman dapat memakan waktu dan memori. Uji beberapa halaman terlebih dahulu.
-
-## Rencana pengembangan
-1. Prapemroses gambar (grayscale, threshold, deskew).
-2. Koreksi notasi catur berbasis pola SAN/PGN.
-3. Ekspor PDF searchable dengan lapisan teks.
-4. Deteksi diagram papan catur.
-5. Cache model OCR dan PWA untuk penggunaan offline.
-# chess-pdf-ocr.
+## Catatan
+OCR seluruh buku besar dapat memakan waktu dan memori. Uji beberapa halaman dahulu. Versi ini menggunakan OCR bahasa Inggris dan lapisan teks transparan; kualitas notasi catur serta karakter khusus masih perlu pengembangan lebih lanjut.
