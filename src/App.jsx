@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
 import { createWorker } from 'tesseract.js'
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url
@@ -23,8 +24,7 @@ export default function App() {
   async function loadPdf(selected) {
     if (!selected) return
     if (selected.type !== 'application/pdf' && !selected.name.toLowerCase().endsWith('.pdf')) {
-      setStatus('File harus berformat PDF.')
-      return
+      setStatus('File harus berformat PDF.'); return
     }
     setBusy(true); setStatus('Membuka PDF…'); setResults({}); setProgress(0)
     try {
@@ -32,9 +32,8 @@ export default function App() {
       const doc = await pdfjsLib.getDocument({ data: bytes }).promise
       setFile(selected); setPdf(doc); setPageCount(doc.numPages); setPageNum(1)
       setStatus(`PDF berhasil dibuka: ${doc.numPages} halaman.`)
-    } catch (e) {
-      setStatus('Gagal membuka PDF: ' + e.message)
-    } finally { setBusy(false) }
+    } catch (e) { setStatus('Gagal membuka PDF: ' + e.message) }
+    finally { setBusy(false) }
   }
 
   useEffect(() => {
@@ -45,9 +44,8 @@ export default function App() {
       if (cancelled) return
       const viewport = page.getViewport({ scale: 1.35 })
       const canvas = canvasRef.current
-      const context = canvas.getContext('2d')
       canvas.width = viewport.width; canvas.height = viewport.height
-      await page.render({ canvasContext: context, viewport }).promise
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
     }
     render().catch(e => setStatus('Gagal menampilkan halaman: ' + e.message))
     return () => { cancelled = true }
@@ -61,13 +59,23 @@ export default function App() {
           if (m.status === 'recognizing text') setProgress(Math.round((m.progress || 0) * 100))
         }
       })
-      // Chess-specific character hints are added in a later iteration.
       await workerRef.current.setParameters({
         preserve_interword_spaces: '1',
         tessedit_pageseg_mode: '6'
       })
     }
     return workerRef.current
+  }
+
+  function saveOcrPage(data, canvas) {
+    return {
+      text: data.text.trim(),
+      words: (data.words || []).filter(w => w.text?.trim()).map(w => ({
+        text: w.text.trim(), x0: w.bbox.x0, y0: w.bbox.y0,
+        x1: w.bbox.x1, y1: w.bbox.y1
+      })),
+      canvasWidth: canvas.width, canvasHeight: canvas.height
+    }
   }
 
   async function runOcrCurrent() {
@@ -77,7 +85,7 @@ export default function App() {
       const worker = await getWorker()
       const canvas = canvasRef.current
       const { data } = await worker.recognize(canvas)
-      setResults(prev => ({ ...prev, [pageNum]: data.text.trim() }))
+      setResults(prev => ({ ...prev, [pageNum]: saveOcrPage(data, canvas) }))
       setStatus(`OCR halaman ${pageNum} selesai.`)
     } catch (e) { setStatus('OCR gagal: ' + e.message) }
     finally { setBusy(false) }
@@ -97,7 +105,7 @@ export default function App() {
         canvas.width = viewport.width; canvas.height = viewport.height
         await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
         const { data } = await worker.recognize(canvas)
-        output[n] = data.text.trim()
+        output[n] = saveOcrPage(data, canvas)
         setResults({ ...output })
         setProgress(Math.round(n / pdf.numPages * 100))
         canvas.width = 0; canvas.height = 0
@@ -107,14 +115,64 @@ export default function App() {
     finally { setBusy(false) }
   }
 
+  function triggerDownload(blob, name) {
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = name; a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   function downloadText() {
     const text = Object.keys(results).sort((a,b) => Number(a)-Number(b))
-      .map(n => `HALAMAN ${n}\n\n${results[n] || ''}`).join('\n\n------------------------------\n\n')
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a'); a.href = url
-    a.download = (file?.name || 'chess-pdf').replace(/\.pdf$/i, '') + '-ocr.txt'
-    a.click(); URL.revokeObjectURL(url)
+      .map(n => `HALAMAN ${n}\n\n${results[n]?.text || ''}`)
+      .join('\n\n------------------------------\n\n')
+    triggerDownload(new Blob([text], { type: 'text/plain;charset=utf-8' }),
+      (file?.name || 'chess-pdf').replace(/\.pdf$/i, '') + '-ocr.txt')
+  }
+
+  async function downloadSearchablePdf() {
+    if (!file || !Object.keys(results).length || busy) return
+    setBusy(true); setStatus('Membuat PDF searchable…')
+    try {
+      const original = await file.arrayBuffer()
+      const outputPdf = await PDFDocument.load(original)
+      const font = await outputPdf.embedFont(StandardFonts.Helvetica)
+      const outputPages = outputPdf.getPages()
+      let wordCount = 0
+
+      for (const [pageString, result] of Object.entries(results)) {
+        const page = outputPages[Number(pageString) - 1]
+        if (!page || !result.words?.length) continue
+        const { width, height } = page.getSize()
+        const scaleX = width / result.canvasWidth
+        const scaleY = height / result.canvasHeight
+
+        for (const word of result.words) {
+          const safeText = word.text.replace(/[^\x20-\x7E]/g, '')
+          if (!safeText) continue
+          const wordHeight = (word.y1 - word.y0) * scaleY
+          const fontSize = Math.max(4, Math.min(28, wordHeight * 0.82))
+          try {
+            page.drawText(safeText, {
+              x: word.x0 * scaleX,
+              y: height - word.y1 * scaleY,
+              size: fontSize,
+              font,
+              color: rgb(0, 0, 0),
+              opacity: 0
+            })
+            wordCount++
+          } catch { /* Skip unsupported OCR tokens */ }
+        }
+      }
+
+      if (!wordCount) throw new Error('Tidak ada kata OCR yang dapat diekspor. Jalankan OCR terlebih dahulu.')
+      const pdfBytes = await outputPdf.save()
+      triggerDownload(new Blob([pdfBytes], { type: 'application/pdf' }),
+        (file.name || 'chess-pdf').replace(/\.pdf$/i, '') + '-searchable.pdf')
+      setStatus(`PDF searchable selesai. ${wordCount} kata ditambahkan pada halaman yang sudah di-OCR.`)
+    } catch (e) { setStatus('Gagal membuat PDF: ' + e.message) }
+    finally { setBusy(false) }
   }
 
   const completed = Object.keys(results).length
@@ -140,10 +198,14 @@ export default function App() {
       </section>
       <section className="panel">
         <div className="resultHead"><h2>Hasil OCR</h2><span>{completed} / {pageCount} halaman</span></div>
-        <textarea readOnly value={results[pageNum] || ''} placeholder="Hasil OCR halaman terpilih akan muncul di sini."/>
-        <button disabled={!completed || busy} onClick={downloadText}>Unduh hasil sebagai TXT</button>
+        <textarea readOnly value={results[pageNum]?.text || ''} placeholder="Hasil OCR halaman terpilih akan muncul di sini."/>
+        <div className="exports">
+          <button disabled={!completed || busy} onClick={downloadText}>Unduh TXT</button>
+          <button className="primary" disabled={!completed || busy} onClick={downloadSearchablePdf}>Unduh PDF Searchable</button>
+        </div>
+        <p className="hint">PDF Searchable mempertahankan tampilan halaman asli dan menambahkan teks OCR transparan pada halaman yang sudah diproses.</p>
       </section>
     </>}
-    <footer>Versi awal · OCR berjalan di browser · Bahasa OCR saat ini: Inggris</footer>
+    <footer>Versi 0.2 · OCR berjalan di browser · Bahasa OCR saat ini: Inggris</footer>
   </main>
 }
